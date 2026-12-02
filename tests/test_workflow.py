@@ -107,3 +107,13 @@ class WorkflowTests(unittest.TestCase):
         result, http, output = self.execute([SPRINTS, listing(issue()), listing(issue()), Response(401, {}, b'')])
         self.assertIn('TASK-1 | Название | В работе | Ошибка:', output)
         self.assertNotIn('TASK-1 | Название | В работе | Неизвестно:', output)
+
+    def test_unavailable_board_and_too_few_sprints_stop_without_selection(self):
+        for response in ({'sprints': []}, {'sprints': SPRINTS['sprints'][:1]},
+                         Response(403, {}, b'secret'), Response(404, {}, b'secret')):
+            with self.subTest(response=response):
+                result, http, output = self.execute([response], ())
+                self.assertEqual(result, 1)
+                self.assertEqual(len(http.calls), 1)
+                self.assertEqual(http.calls[0][0], 'GET')
+                self.assertNotIn('secret', output)

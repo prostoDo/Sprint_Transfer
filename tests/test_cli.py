@@ -45,10 +45,9 @@ class CLITests(unittest.TestCase):
         win, mac = FakeWindows(), FakeMac()
         for store in (WindowsStore(win, lambda: win.error), MacOSStore(mac, mac)):
             with self.subTest(store=type(store).__name__):
-                for token, replacing in (('first-fixture', False), ('first-fixture', False), ('new-fixture', True)):
+                for index, (token, replacing) in enumerate((('first-fixture', False), ('first-fixture', False), ('new-fixture', True))):
                     if replacing:
-                        answers = iter(['1', '2'])
-                    with patch('sprint_transfer.cli.platform_store', return_value=store), \
+                        with patch('sprint_transfer.cli.platform_store', return_value=store), \
                              patch('sprint_transfer.credentials.getpass.getpass', return_value=token), \
                              redirect_stdout(io.StringIO()):
                             self.assertEqual(main(['--replace-token']), 0)
@@ -64,5 +63,31 @@ class CLITests(unittest.TestCase):
                         self.assertEqual(main([]), 0)
                         self.assertIn('Нет задач', output.getvalue())
                         factory.assert_called_once_with(token)
+                        self.assertEqual(prompt.call_count, 1 if index == 0 else 0)
                     self.assertTrue(all(call[2]['Authorization'] == 'Basic ' + token for call in http.calls))
                     self.assertTrue(all(call[0] == 'GET' for call in http.calls))
+
+    def test_interruption_during_final_report_never_claims_no_transfer(self):
+        from sprint_transfer.api import Client
+        from sprint_transfer.workflow import run
+        from tests.test_api import FakeHTTP, Clock, issue, listing
+        from tests.test_workflow import SPRINTS
+        store = MemoryStore()
+        store.token = 'fixture-token'
+        http = FakeHTTP(SPRINTS, listing(issue()), listing(issue()), {'success': True})
+        clock = Clock()
+        client = Client('fixture-token', http, clock.time, clock.sleep)
+        answers = iter(['1', '2', 'да'])
+        def write(message):
+            if message == '\nИтог:':
+                raise KeyboardInterrupt()
+            print(message)
+        with patch('sprint_transfer.cli.platform_store', return_value=store), \
+             patch('sprint_transfer.cli.Client', return_value=client), \
+             patch('sprint_transfer.cli.safe_output', return_value=write), \
+             patch('sprint_transfer.cli.run', side_effect=lambda c, write: run(c, lambda _: next(answers), write)), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main([]), 1)
+        self.assertEqual(len([c for c in http.calls if c[0] == 'POST']), 1)
+        self.assertNotIn('Перенос не выполнялся', output.getvalue())
+        self.assertIn('проверьте оба спринта', output.getvalue())
